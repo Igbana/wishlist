@@ -59,6 +59,37 @@ class ViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> signOut() async {
+    loadState = .loading;
+    notifyListeners();
+    try {
+      await _authService.signOut();
+      user = null;
+      loadState = .successful;
+    } catch (e) {
+      errorMessage = e.toString();
+      debugPrint(e.toString());
+      loadState = .failed;
+    }
+    notifyListeners();
+  }
+
+  Future<void> sendVerificationEmail() async {
+    loadState = .loading;
+    notifyListeners();
+    try {
+      await user?.sendEmailVerification();
+      await user?.reload();
+      user = FirebaseAuth.instance.currentUser;
+      loadState = .successful;
+    } catch (e) {
+      errorMessage = e.toString();
+      debugPrint(e.toString());
+      loadState = .failed;
+    }
+    notifyListeners();
+  }
+
   Future<void> login(String email, String password) async {
     if (email.isEmpty) {
       errorMessage = "Email is required";
