@@ -107,9 +107,18 @@ class _GalleryPageState extends State<GalleryPage> {
           ),
           SizedBox(height: 12),
           Expanded(
-            child: StreamBuilder(
-              builder: (context, sn) {
-                if (!sn.hasData || sn.data!.docs.isEmpty) {
+            child: Consumer<ViewModel>(
+              builder: (context, vm, child) {
+                if ((vm.loadingWishlists || vm.loadingItems) &&
+                    vm.items.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (vm.itemsError != null) {
+                  return Center(
+                    child: Text('Failed to load items: ${vm.itemsError}'),
+                  );
+                }
+                if (vm.items.isEmpty) {
                   return Center(
                     child: Text(
                       _selectedFilter == BudgetFilter.all
@@ -117,25 +126,23 @@ class _GalleryPageState extends State<GalleryPage> {
                           : "No items match this budget",
                     ),
                   );
-                } else {
-                  final docs = sn.data!.docs
-                      .where((doc) => _matchesFilter(doc.data()['price']))
-                      .toList();
-                  if (docs.isEmpty) {
-                    return const Center(
-                      child: Text("No items match this budget"),
-                    );
-                  }
-                  return ListView.separated(
-                    itemCount: docs.length,
-                    separatorBuilder: (context, index) => SizedBox(height: 24),
-                    itemBuilder: (context, index) {
-                      return ItemCard(doc: docs[index]);
-                    },
+                }
+                final docs = vm.items
+                    .where((doc) => _matchesFilter(doc.data()['price']))
+                    .toList();
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Text("No items match this budget"),
                   );
                 }
+                return ListView.separated(
+                  itemCount: docs.length,
+                  separatorBuilder: (context, index) => SizedBox(height: 24),
+                  itemBuilder: (context, index) {
+                    return ItemCard(doc: docs[index]);
+                  },
+                );
               },
-              stream: context.read<ViewModel>().streamItems(),
             ),
           ),
         ],

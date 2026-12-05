@@ -10,8 +10,29 @@ class HomeTop extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     return AppBar(
       actionsPadding: .only(right: 12),
-      title: const Text('Wishlist'),
-      leading: IconButton(icon: const Icon(Icons.menu), onPressed: () {}),
+      title: Consumer<ViewModel>(
+        builder: (context, vm, child) {
+          final title = vm.activeWishlist?.name ?? 'Wishlist';
+          return InkWell(
+            onTap: () => Scaffold.of(context).openDrawer(),
+            borderRadius: BorderRadius.circular(8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(title, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+              ],
+            ),
+          );
+        },
+      ),
+      leading: IconButton(
+        icon: const Icon(Icons.menu),
+        onPressed: () => Scaffold.of(context).openDrawer(),
+      ),
       actions: [
         GestureDetector(
           onTap: () => Navigator.of(

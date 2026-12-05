@@ -39,7 +39,10 @@ class _AddPageState extends State<AddPage> {
     priceController = TextEditingController(text: widget.data?['price']);
     linkController = TextEditingController(text: widget.data?['link']);
     descController = TextEditingController(text: widget.data?['description']);
-    widget.data?['title'] != null ? file = File(widget.data!['image']!) : null;
+    final existingImage = widget.data?['image'] as String?;
+    if (existingImage != null && existingImage.isNotEmpty) {
+      file = File(existingImage);
+    }
     super.initState();
   }
 
@@ -62,7 +65,7 @@ class _AddPageState extends State<AddPage> {
         final newPrice = priceController!.text.trim();
         final newLink = linkController!.text.trim();
         final newDesc = descController!.text.trim();
-        final newImage = file!.path;
+        final newImage = file?.path ?? "";
 
         await context.read<ViewModel>().editItem(
           itemId: widget.id!,

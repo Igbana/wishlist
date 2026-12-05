@@ -10,13 +10,9 @@ class AuthServices {
     return FirebaseAuth.instance.currentUser;
   }
 
-  Future<User?> register(String email, String password) async {
-    final credential = await FirebaseAuth.instance
-        .createUserWithEmailAndPassword(email: email, password: password);
-    final user = credential.user;
-    final docRef = FirebaseFirestore.instance
-        .collection('users')
-        .doc(user!.uid);
+  Future<void> _syncUserDoc(User? user) async {
+    if (user == null) return;
+    final docRef = FirebaseFirestore.instance.collection('users').doc(user.uid);
     final doc = await docRef.get();
     if (!doc.exists) {
       await docRef.set({
@@ -26,6 +22,13 @@ class AuthServices {
     } else {
       await docRef.update({'lastLogin': FieldValue.serverTimestamp()});
     }
+  }
+
+  Future<User?> register(String email, String password) async {
+    final credential = await FirebaseAuth.instance
+        .createUserWithEmailAndPassword(email: email, password: password);
+    final user = credential.user;
+    await _syncUserDoc(user);
     return user;
   }
 
@@ -37,18 +40,7 @@ class AuthServices {
       GoogleAuthProvider.credential(idToken: googleAuth.idToken),
     );
     final user = credential.user;
-    final docRef = FirebaseFirestore.instance
-        .collection('users')
-        .doc(user!.uid);
-    final doc = await docRef.get();
-    if (!doc.exists) {
-      await docRef.set({
-        'email': user.email,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    } else {
-      await docRef.update({'lastLogin': FieldValue.serverTimestamp()});
-    }
+    await _syncUserDoc(user);
     return user;
   }
 
@@ -58,18 +50,7 @@ class AuthServices {
       password: password,
     );
     final user = credential.user;
-    final docRef = FirebaseFirestore.instance
-        .collection('users')
-        .doc(user!.uid);
-    final doc = await docRef.get();
-    if (!doc.exists) {
-      await docRef.set({
-        'email': user.email,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    } else {
-      await docRef.update({'lastLogin': FieldValue.serverTimestamp()});
-    }
+    await _syncUserDoc(user);
     return user;
   }
 

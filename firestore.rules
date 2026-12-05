@@ -1,0 +1,281 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Project: wishlist-d279a (Cloud Firestore Standard edition, (default) database)
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: /users/{userId}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - email: string (required, valid email format, <= 254 chars, immutable on update)
+//   - createdAt: timestamp (required, immutable on update)
+//   - lastLogin: timestamp (optional, updated on sign-in)
+//
+// Subcollection: /users/{userId}/items/{itemId} (legacy personal items)
+// Document ID: auto-generated item ID
+// Fields:
+//   - title: string (required, 1..200 chars)
+//   - price: string (required, 1..50 chars)
+//   - description: string (optional, <= 2000 chars)
+//   - link: string (optional, <= 2048 chars; empty string allowed)
+//   - image: string (optional, <= 2048 chars; empty string, local path, or URL)
+//
+// Subcollection: /users/{userId}/wishlists/{wishlistId} (per-user wishlist index)
+// Document ID: wishlistId
+// Fields:
+//   - name: string (required, 1..120 chars)
+//
+// Collection: /wishlists/{wishlistId}
+// Document ID: auto-generated wishlist ID
+// Fields:
+//   - name: string (required, 1..120 chars)
+//   - ownerId: string (required, must equal creator's auth UID, 1..128 chars, immutable on update)
+//   - type: string (required, enum: 'personal' | 'shared')
+//   - created_at: timestamp (required, immutable on update)
+//
+// Subcollection: /wishlists/{wishlistId}/items/{itemId}
+// Document ID: auto-generated item ID
+// Fields:
+//   - title: string (required, 1..200 chars)
+//   - price: string (required, 1..50 chars)
+//   - description: string (optional, <= 2000 chars)
+//   - link: string (optional, <= 2048 chars; empty string allowed)
+//   - image: string (optional, <= 2048 chars; empty string, local path, or URL)
+//
+// Subcollection: /wishlists/{wishlistId}/members/{memberId}
+// Document ID: member's Firebase Auth UID
+// Fields:
+//   - role: string (required, enum: 'owner' | 'editor' | 'viewer')
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user's UID matches the path userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate required fields exist on the document
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Enforce strict schema (no extraneous/arbitrary fields)
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Ensure immutable fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate required string length bounds
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field (if present, must be string within bounds)
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Validate email format and RFC max length
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() > 0 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ---------------------------------------------------------------
+    // Wishlist Relationship Helpers (guarded against null dereference)
+    // ---------------------------------------------------------------
+
+    function wishlistPath(wishlistId) {
+      return /databases/$(database)/documents/wishlists/$(wishlistId);
+    }
+
+    function memberPath(wishlistId, userId) {
+      return /databases/$(database)/documents/wishlists/$(wishlistId)/members/$(userId);
+    }
+
+    function wishlistExists(wishlistId) {
+      return exists(wishlistPath(wishlistId));
+    }
+
+    // True if caller is the ownerId on the existing /wishlists/{wishlistId} doc
+    function isWishlistOwner(wishlistId) {
+      return isAuthenticated() &&
+        wishlistExists(wishlistId) &&
+        get(wishlistPath(wishlistId)).data.ownerId == request.auth.uid;
+    }
+
+    // Post-write owner check for atomic WriteBatch (wishlist + initial member)
+    function isWishlistOwnerAfter(wishlistId) {
+      return isAuthenticated() &&
+        existsAfter(wishlistPath(wishlistId)) &&
+        getAfter(wishlistPath(wishlistId)).data.ownerId == request.auth.uid;
+    }
+
+    // True if parent wishlist exists and caller has a membership doc
+    function isWishlistMember(wishlistId) {
+      return isAuthenticated() &&
+        wishlistExists(wishlistId) &&
+        exists(memberPath(wishlistId, request.auth.uid));
+    }
+
+    // True if parent wishlist exists and caller's member role is 'owner' or 'editor'
+    function isWishlistEditor(wishlistId) {
+      return isAuthenticated() &&
+        wishlistExists(wishlistId) &&
+        exists(memberPath(wishlistId, request.auth.uid)) &&
+        get(memberPath(wishlistId, request.auth.uid)).data.role in ['owner', 'editor'];
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, ['email', 'createdAt', 'lastLogin']) &&
+        hasRequiredFields(data, ['email', 'createdAt']) &&
+        isValidEmail(data.email) &&
+        data.createdAt is timestamp &&
+        (!('lastLogin' in data) || data.lastLogin is timestamp);
+    }
+
+    function isValidItem(data) {
+      return hasOnlyAllowedFields(data, ['title', 'description', 'price', 'link', 'image']) &&
+        hasRequiredFields(data, ['title', 'price']) &&
+        validStringLength(data, 'title', 1, 200) &&
+        validStringLength(data, 'price', 1, 50) &&
+        isValidOptionalString(data, 'description', 0, 2000) &&
+        isValidOptionalString(data, 'link', 0, 2048) &&
+        isValidOptionalString(data, 'image', 0, 2048);
+    }
+
+    function isValidUserWishlistRef(data) {
+      return hasOnlyAllowedFields(data, ['name']) &&
+        hasRequiredFields(data, ['name']) &&
+        validStringLength(data, 'name', 1, 120);
+    }
+
+    function isValidWishlist(data) {
+      return hasOnlyAllowedFields(data, ['name', 'ownerId', 'type', 'created_at']) &&
+        hasRequiredFields(data, ['name', 'ownerId', 'type', 'created_at']) &&
+        validStringLength(data, 'name', 1, 120) &&
+        validStringLength(data, 'ownerId', 1, 128) &&
+        data.type is string &&
+        data.type in ['personal', 'shared'] &&
+        data.created_at is timestamp;
+    }
+
+    function isValidMember(data) {
+      return hasOnlyAllowedFields(data, ['role']) &&
+        hasRequiredFields(data, ['role']) &&
+        data.role is string &&
+        data.role in ['owner', 'editor', 'viewer'];
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User profile documents (contains PII: email -> strictly owner-only)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['email', 'createdAt']);
+      allow delete: if isOwner(userId);
+
+      // 2. Legacy personal items subcollection (backward compatibility)
+      match /items/{itemId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidItem(request.resource.data);
+        allow update: if isOwner(userId) && isValidItem(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 3. Per-user wishlist reference/index
+      // Security choice: Strictly restricted to isOwner(userId).
+      // Cross-user writes by a wishlist owner are intentionally disallowed because
+      // any authenticated user can create a wishlist and add arbitrary UIDs as members
+      // without recipient consent, which would enable cross-user spam/phishing
+      // injection into other users' /users/{userId}/wishlists indexes.
+      // Cross-user index syncing should be performed via Cloud Functions (Admin SDK)
+      // or by the recipient user themselves when accepting/opening a shared wishlist.
+      match /wishlists/{wishlistId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidUserWishlistRef(request.resource.data);
+        allow update: if isOwner(userId) && isValidUserWishlistRef(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // 4. Shared and personal wishlists
+    match /wishlists/{wishlistId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.ownerId == request.auth.uid || isWishlistMember(wishlistId));
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        isValidWishlist(request.resource.data);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        isValidWishlist(request.resource.data) &&
+        areImmutableFieldsUnchanged(['ownerId', 'created_at']);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid;
+
+      // 5. Wishlist items (owner or member with role 'owner' | 'editor' can write)
+      match /items/{itemId} {
+        allow read: if isWishlistOwner(wishlistId) || isWishlistMember(wishlistId);
+        allow create: if (isWishlistOwner(wishlistId) || isWishlistEditor(wishlistId)) &&
+          isValidItem(request.resource.data);
+        allow update: if (isWishlistOwner(wishlistId) || isWishlistEditor(wishlistId)) &&
+          isValidItem(request.resource.data);
+        allow delete: if isWishlistOwner(wishlistId) || isWishlistEditor(wishlistId);
+      }
+
+      // 6. Wishlist memberships (only wishlist ownerId can grant/modify roles;
+      // members may also delete their own membership doc to leave a wishlist)
+      match /members/{memberId} {
+        allow read: if isWishlistOwner(wishlistId) ||
+          isWishlistMember(wishlistId) ||
+          isOwner(memberId);
+        allow create: if (isWishlistOwner(wishlistId) || isWishlistOwnerAfter(wishlistId)) &&
+          isValidMember(request.resource.data);
+        allow update: if isWishlistOwner(wishlistId) &&
+          isValidMember(request.resource.data);
+        allow delete: if isWishlistOwner(wishlistId) || isOwner(memberId);
+      }
+    }
+
+    // 7. Catch-all default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
